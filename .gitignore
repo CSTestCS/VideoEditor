@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 build/
-dist/
+dist/*
+!dist/Clipcraft.exe
 .venv/
 *.ccproj.tmp
