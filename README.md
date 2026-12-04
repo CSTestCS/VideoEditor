@@ -27,10 +27,11 @@ A Windows desktop video editor (Python + Qt + FFmpeg) packaged as a single `Clip
 ## Getting the .exe
 
 ### Prebuilt copy in `dist/`
-A ready-to-run `dist/Clipcraft.exe` is committed to the repository. It is stored with
-Git LFS because it is larger than GitHub's 100 MB file limit. On GitHub, open
-`dist/Clipcraft.exe` and click **Download**. If you cloned the repository, run `git lfs pull`
-to replace the small pointer file with the real program.
+A ready-to-run `dist/Clipcraft.zip` is committed to the repository. It contains
+`Clipcraft.exe` and is stored with Git LFS because it is larger than GitHub's 100 MB file limit.
+On GitHub, open `dist/Clipcraft.zip` and click **Download**, then extract it and run
+`Clipcraft.exe`. If you cloned the repository, run `git lfs pull` to replace the small pointer
+file with the real zip.
 
 ### Download from GitHub Actions
 Every push runs the **Build Windows exe** workflow (`.github/workflows/build-windows.yml`) on a
