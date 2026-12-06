@@ -1,4 +1,4 @@
-# PyInstaller spec - builds dist/Clipcraft.exe (single file, no console window).
+# PyInstaller spec - builds dist/Clipcraft/ (a folder with Clipcraft.exe, no console window).
 # Usage (on Windows):  pyinstaller --noconfirm Clipcraft.spec
 from PyInstaller.utils.hooks import collect_all, collect_data_files
 
@@ -15,7 +15,7 @@ binaries += b
 hiddenimports += h
 
 excludes = [
-    "tkinter", "matplotlib", "scipy", "pandas", "PIL", "IPython",
+    "tkinter", "numpy", "matplotlib", "scipy", "pandas", "PIL", "IPython",
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
     "PySide6.QtWebChannel", "PySide6.QtWebSockets", "PySide6.Qt3DCore", "PySide6.Qt3DRender",
     "PySide6.Qt3DExtras", "PySide6.Qt3DInput", "PySide6.Qt3DLogic", "PySide6.Qt3DAnimation",
@@ -36,17 +36,51 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+
+# Drop things the app never uses, to keep the download small:
+#  - Qt's media-player plugins and their FFmpeg copy (preview audio goes straight
+#    to QAudioSink, and video decoding is done by PyAV)
+#  - the software OpenGL fallback and Qt translations
+import os
+import re
+
+_drop = re.compile(
+    r"(^|[\\/])("
+    r"[^\\/]*ffmpegmediaplugin[^\\/]*|"
+    r"opengl32sw\.dll|"
+    r"[^\\/]*Qt6FFmpegStub[^\\/]*|"
+    r"[^\\/]*Qt6(Quick|Qml|Pdf|VirtualKeyboard|ShaderTools|Charts|DataVisualization|Graphs|"
+    r"Labs|3D|WebEngine|WebChannel|Designer|Bluetooth|Positioning|Location|Sensors|Sql)"
+    r"[^\\/]*"
+    r")$", re.IGNORECASE)
+_qt_ffmpeg = re.compile(r"^PySide6[\\/](Qt[\\/]lib[\\/])?(lib)?(av(codec|format|util|filter|device)|"
+                        r"sw(scale|resample))[-.]", re.IGNORECASE)
+
+
+def _keep(entry):
+    dest = entry[0]
+    if _drop.search(dest) or _qt_ffmpeg.search(dest):
+        return False
+    if re.search(r"PySide6[\\/](Qt[\\/])?(translations|plugins[\\/]multimedia)[\\/]", dest,
+                 re.IGNORECASE):
+        return False
+    return True
+
+
+a.binaries = [b for b in a.binaries if _keep(b)]
+a.datas = [d for d in a.datas if _keep(d)]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
     [],
+    exclude_binaries=True,
     name="Clipcraft",
     icon="assets/icon.ico",
     console=False,
     upx=False,
     version="version_info.txt",
 )
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="Clipcraft")

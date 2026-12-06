@@ -343,7 +343,7 @@ class TimelineCanvas(QWidget):
             i = int(t * PEAKS_PER_SEC)
             j = max(i + 1, int((t + 1.0 / self.pps) * PEAKS_PER_SEC))
             if 0 <= i < len(peaks):
-                v = float(peaks[i:j].max()) * amp * min(1.5, it.volume)
+                v = max(peaks[i:j]) * amp * min(1.5, it.volume)
                 p.drawLine(QPointF(x, mid - v), QPointF(x, mid + v))
             x += 1
 

@@ -20,6 +20,8 @@ A Windows desktop video editor (Python + Qt + FFmpeg) packaged as a single `Clip
     stretch the clip to slow it down, shorten it to speed it up. Choose easing and
     constant speed in the Properties panel. Dots along the path mark every 10% of the time.
 - **Export** to `.mp4` (H.264 + AAC) at any resolution and frame rate (Project › Project settings).
+  Exports use your graphics card (NVIDIA, Intel or AMD) when one is available, run at lower
+  priority so the PC stays usable, and can be scaled down (e.g. 1080p or 720p) in the Export window.
 - **Save/Open projects** (`.ccproj`) to continue later. Media paths are stored both absolute
   and relative to the project, so you can move a project folder together with its media.
 - Undo/redo, live preview with audio, timeline zoom (Ctrl + mouse wheel), snapping.
@@ -27,22 +29,21 @@ A Windows desktop video editor (Python + Qt + FFmpeg) packaged as a single `Clip
 ## Getting the .exe
 
 ### Prebuilt copy in `dist/`
-A ready-to-run `dist/Clipcraft.zip` is committed to the repository. It contains
-`Clipcraft.exe` and is stored with Git LFS because it is larger than GitHub's 100 MB file limit.
-On GitHub, open `dist/Clipcraft.zip` and click **Download**, then extract it and run
-`Clipcraft.exe`. If you cloned the repository, run `git lfs pull` to replace the small pointer
-file with the real zip.
+`dist/Clipcraft.zip` holds a ready-to-run build. Extract it anywhere and run
+`Clipcraft\Clipcraft.exe`; keep the `_internal` folder next to it. The zip is stored with Git LFS,
+so if you cloned the repository, run `git lfs pull` to replace the small pointer file with the
+real zip.
 
 ### Download from GitHub Actions
 Every push runs the **Build Windows exe** workflow (`.github/workflows/build-windows.yml`) on a
 Windows runner. Open the repository's **Actions** tab, select the latest run, and download the
-**Clipcraft-windows** artifact. It contains `Clipcraft.exe`. No installation is needed: FFmpeg
+**Clipcraft-windows** artifact. It contains `Clipcraft.zip`. No installation is needed: FFmpeg
 and all libraries are bundled.
 
 ### Build it yourself on Windows
 1. Install [Python 3.12 (64-bit)](https://www.python.org/downloads/windows/) and tick *Add to PATH*.
 2. Double-click `build_windows.bat` (or run it from a terminal).
-3. The program is written to `dist\Clipcraft.exe`.
+3. The program is written to `dist\Clipcraft\Clipcraft.exe`.
 
 ### Run from source (any OS)
 ```
@@ -75,7 +76,9 @@ python main.py
 - `videoeditor/compositor.py`: draws one frame at time *t* (video, images, text). The same code
   renders the preview and the export, so what you see is what you get.
 - `videoeditor/bezier.py`: motion paths, with arc-length parameterisation for constant speed.
-- `videoeditor/exporter.py`: pipes rendered frames into FFmpeg and mixes all audio with an FFmpeg filter graph.
+- `videoeditor/exporter.py`: export. FFmpeg decodes, trims, scales and joins the clips and mixes the
+  audio natively; Python only draws the text/image layer, and only where and when it is visible.
+- `videoeditor/encoders.py`: picks a working graphics-card H.264 encoder, falling back to x264.
 - `videoeditor/ui/`: the Qt interface (timeline, preview, properties, media panel).
 
 Run the tests with `python tests/test_core.py`. `Clipcraft.exe --self-test` runs the same

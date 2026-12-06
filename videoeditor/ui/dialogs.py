@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (QColorDialog, QComboBox, QDialog, QDialogButtonBo
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
                                QVBoxLayout)
 
-from ..exporter import QUALITY_PRESETS, SPEED_PRESETS, export_mp4
+from ..exporter import (CPU_MODES, QUALITY_PRESETS, SPEED_PRESETS, ExportOptions, export_mp4,
+                        output_size)
 from ..model import Project
 
 RES_PRESETS = [
@@ -126,20 +127,38 @@ class ExportDialog(QDialog):
         prow = QHBoxLayout()
         prow.addWidget(self.path, 1)
         prow.addWidget(browse)
+        self.project = project
         self.quality = QComboBox()
         for name, crf in QUALITY_PRESETS.items():
             self.quality.addItem(name, crf)
         self.quality.setCurrentIndex(1)
+        self.resolution = QComboBox()
+        self.resolution.addItem(f"Project ({project.width}\u00d7{project.height})", None)
+        short = min(project.width, project.height)
+        for hgt in (2160, 1440, 1080, 720, 480):
+            if hgt < short:
+                w, h = output_size(project, hgt)
+                self.resolution.addItem(f"{hgt}p ({w}\u00d7{h})", hgt)
+        self.encoder = QComboBox()
+        self.encoder.addItem("Automatic - use the graphics card if possible (fastest)", "auto")
+        self.encoder.addItem("CPU only (x264)", "cpu")
         self.speed = QComboBox()
-        for s in SPEED_PRESETS:
-            self.speed.addItem(s)
-        self.speed.setCurrentText("fast")
+        for sp in SPEED_PRESETS:
+            self.speed.addItem(sp)
+        self.speed.setCurrentText("veryfast")
+        self.speed.setToolTip("Only used for CPU encoding. Faster presets make slightly larger files.")
+        self.cpu = QComboBox()
+        for key, text in CPU_MODES.items():
+            self.cpu.addItem(text, key)
         form = QFormLayout()
         form.addRow("Save as", prow)
+        form.addRow("Resolution", self.resolution)
         form.addRow("Quality", self.quality)
-        form.addRow("Encoding speed", self.speed)
-        form.addRow("Output", QLabel(f"{project.width}×{project.height}, {project.fps:g} fps, "
-                                     f"{project.duration():.1f} s, H.264 + AAC (.mp4)"))
+        form.addRow("Encoder", self.encoder)
+        form.addRow("CPU encoding speed", self.speed)
+        form.addRow("CPU usage", self.cpu)
+        form.addRow("Output", QLabel(f"{project.fps:g} fps, {project.duration():.1f} s, "
+                                     "H.264 + AAC (.mp4)"))
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Export")
         bb.accepted.connect(self._ok)
@@ -166,26 +185,33 @@ class ExportDialog(QDialog):
     def output_path(self) -> str:
         return self.path.text().strip()
 
+    def options(self) -> ExportOptions:
+        return ExportOptions(crf=self.quality.currentData(), preset=self.speed.currentText(),
+                             encoder=self.encoder.currentData(), cpu_mode=self.cpu.currentData(),
+                             height=self.resolution.currentData())
+
 
 class ExportWorker(QObject):
     progress = Signal(float)
-    finished = Signal(str)  # empty string on success, else error message
+    status = Signal(str)
+    finished = Signal(str, str)  # error ("" on success, "cancelled"), encoder used
 
-    def __init__(self, project: Project, path: str, crf: int, preset: str):
+    def __init__(self, project: Project, path: str, options: ExportOptions):
         super().__init__()
-        self.project, self.path, self.crf, self.preset = project, path, crf, preset
+        self.project, self.path, self.opts = project, path, options
         self.cancel = False
 
     def run(self):
         from ..exporter import ExportCancelled
         try:
-            export_mp4(self.project, self.path, self.crf, self.preset,
-                       progress=self.progress.emit, is_cancelled=lambda: self.cancel)
-            self.finished.emit("")
+            enc = export_mp4(self.project, self.path, progress=self.progress.emit,
+                             is_cancelled=lambda: self.cancel, options=self.opts,
+                             status=self.status.emit)
+            self.finished.emit("", enc)
         except ExportCancelled:
-            self.finished.emit("cancelled")
+            self.finished.emit("cancelled", "")
         except Exception as ex:
-            self.finished.emit(str(ex) or ex.__class__.__name__)
+            self.finished.emit(str(ex) or ex.__class__.__name__, "")
 
 
 def start_export_thread(worker: ExportWorker) -> QThread:

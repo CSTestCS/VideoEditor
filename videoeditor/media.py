@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 
 import av
-import numpy as np
 from PySide6.QtGui import QImage, QImageReader, QTransform
 
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".3gp", ".ts", ".mts"}
@@ -191,9 +190,10 @@ class VideoReader:
         s = min(max_w / dw, max_h / dh)
         ow, oh = max(2, int(round(dw * s))), max(2, int(round(dh * s)))
         tw, th = (oh, ow) if rot in (90, 270) else (ow, oh)
-        arr = frame.to_ndarray(format="rgb24", width=tw, height=th)
-        arr = np.ascontiguousarray(arr)
-        img = QImage(arr.data, tw, th, arr.strides[0], QImage.Format_RGB888).copy()
+        rgb = frame.reformat(width=tw, height=th, format="rgb24")
+        plane = rgb.planes[0]
+        data = bytes(plane)
+        img = QImage(data, tw, th, plane.line_size, QImage.Format_RGB888).copy()
         if rot:
             # PyAV reports the counter-clockwise display rotation.
             img = img.transformed(QTransform().rotate(-rot))

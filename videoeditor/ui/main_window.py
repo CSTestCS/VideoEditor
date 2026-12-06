@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QMainWindow, QM
                                QVBoxLayout, QWidget)
 
 from .. import APP_NAME, APP_VERSION, PROJECT_EXT
-from ..audio import render_audio_wav
+from ..audio import render_audio_pcm
+from ..encoders import ENCODER_NAMES
 from ..media import AUDIO_EXTS, IMAGE_EXTS, VIDEO_EXTS
 from ..model import MIN_CLIP, AudioClip, ImageOverlay, Project, TextOverlay, VideoClip, new_id
 from .dialogs import ExportDialog, ExportWorker, ProjectSettingsDialog, start_export_thread
@@ -27,10 +28,7 @@ from .state import EditorState
 from .thumbs import ThumbnailService
 from .timeline import TimelineWidget, fmt_time
 
-try:
-    from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-except Exception:  # pragma: no cover - multimedia missing
-    QMediaPlayer = None
+from .audio_player import PcmPlayer
 
 MEDIA_FILTER = ("Media files (" + " ".join("*" + e for e in sorted(VIDEO_EXTS | AUDIO_EXTS | IMAGE_EXTS)) + ");;"
                 "Video (" + " ".join("*" + e for e in sorted(VIDEO_EXTS)) + ");;"
@@ -128,14 +126,7 @@ class MainWindow(QMainWindow):
         self._audio_busy = False
         self._audio_done = _AudioDone()
         self._audio_done.done.connect(self._on_audio_ready)
-        self.player = None
-        if QMediaPlayer is not None:
-            try:
-                self.player = QMediaPlayer(self)
-                self.audio_out = QAudioOutput(self)
-                self.player.setAudioOutput(self.audio_out)
-            except Exception:
-                self.player = None
+        self.player = PcmPlayer(self) if PcmPlayer.available() else None
 
         self._update_title()
         self._update_time_label(0)
@@ -351,14 +342,20 @@ class MainWindow(QMainWindow):
         item = None
         if info.kind == "video":
             if not p.video_clips and not p.image_overlays and not p.text_overlays and info.width > 0 \
-                    and (p.width, p.height) == (1920, 1080) and max(info.width, info.height) <= 4096:
+                    and (p.width, p.height) == (1920, 1080):
                 rot = self._rotation(path)
                 w, h = (info.height, info.width) if rot in (90, 270) else (info.width, info.height)
+                capped = min(w, h) > 1080
+                if capped:  # 4K and up: default to 1080p so editing and export stay fast
+                    k = 1080 / min(w, h)
+                    w, h = int(round(w * k)), int(round(h * k))
                 p.width, p.height = w - w % 2, h - h % 2
                 if info.fps and 10 <= info.fps <= 120:
                     p.fps = round(info.fps, 3)
-                self.statusBar().showMessage(f"Project set to {p.width}×{p.height} @ {p.fps:g} fps "
-                                             "to match the first clip (change in Project settings).", 6000)
+                msg = f"Project set to {p.width}×{p.height} @ {p.fps:g} fps to match the first clip"
+                if capped:
+                    msg += " (scaled down to 1080p for speed; choose 4K in Project settings if needed)"
+                self.statusBar().showMessage(msg + ".", 8000)
             item = VideoClip(path, info.duration, has_audio=info.has_audio)
             if at is not None and row_kind == "video":
                 acc, idx = 0.0, len(p.video_clips)
@@ -528,7 +525,7 @@ class MainWindow(QMainWindow):
         self.preview.max_preview_h = 720
         self.preview.request_render()
         if self.player is not None:
-            self.player.pause()
+            self.player.stop()
 
     def _tick(self):
         t = self._play_t0 + (time.perf_counter() - self._play_clock)
@@ -563,10 +560,10 @@ class MainWindow(QMainWindow):
         self._audio_busy = True
         self.statusBar().showMessage("Preparing audio preview…", 2000)
         project = self.state.project.clone()
-        out = os.path.join(self._tmpdir, f"preview_{new_id()}.wav")
+        out = os.path.join(self._tmpdir, f"preview_{new_id()}.pcm")
 
         def work():
-            ok = render_audio_wav(project, out)
+            ok = render_audio_pcm(project, out)
             self._audio_done.done.emit(sig, out, ok)
         threading.Thread(target=work, daemon=True).start()
 
@@ -577,8 +574,8 @@ class MainWindow(QMainWindow):
             return
         old = self._audio_file
         self._audio_sig, self._audio_file = sig, path
-        self.player.setSource(QUrl.fromLocalFile(path))
         if old and old != path:
+            self.player.stop()
             try:
                 os.remove(old)
             except OSError:
@@ -592,8 +589,8 @@ class MainWindow(QMainWindow):
     def _play_audio_from(self, t):
         if self.player is None:
             return
-        self.player.setPosition(int(t * 1000))
-        self.player.play()
+        if not self.player.play_from(self._audio_file, t):
+            self.statusBar().showMessage("No audio output device found - previewing without sound.", 3000)
         # re-anchor the video clock to the audio start for good sync
         self._play_t0 = t
         self._play_clock = time.perf_counter()
@@ -615,27 +612,32 @@ class MainWindow(QMainWindow):
             return
         out = dlg.output_path()
         self.settings.setValue("export_dir", os.path.dirname(os.path.abspath(out)))
-        crf = dlg.quality.currentData()
-        preset = dlg.speed.currentText()
+        opts = dlg.options()
 
-        prog = QProgressDialog("Exporting video…", "Cancel", 0, 1000, self)
+        prog = QProgressDialog("Preparing export\u2026", "Cancel", 0, 1000, self)
         prog.setWindowTitle("Export")
         prog.setWindowModality(Qt.WindowModal)
         prog.setMinimumDuration(0)
         prog.setAutoClose(False)
         prog.setAutoReset(False)
+        prog.setMinimumWidth(420)
         prog.setValue(0)
-        worker = ExportWorker(p.clone(), out, crf, preset)
+        worker = ExportWorker(p.clone(), out, opts)
         started = time.perf_counter()
+        phase = {"text": "Preparing export\u2026"}
+
+        def on_status(text):
+            phase["text"] = text
+            prog.setLabelText(text)
 
         def on_progress(f):
             prog.setValue(int(f * 1000))
             el = time.perf_counter() - started
-            if f > 0.02:
+            if f > 0.03 and el > 2:
                 remain = el / f - el
-                prog.setLabelText(f"Exporting video… {f * 100:.0f}%  (about {fmt_time(remain)} left)")
+                prog.setLabelText(f"{phase['text']} {f * 100:.0f}%  (about {fmt_time(remain)} left)")
 
-        def on_finished(err):
+        def on_finished(err, encoder):
             prog.close()
             self._export = None
             if err == "cancelled":
@@ -643,9 +645,11 @@ class MainWindow(QMainWindow):
             elif err:
                 QMessageBox.critical(self, APP_NAME, f"Export failed:\n{err}")
             else:
+                took = time.perf_counter() - started
                 box = QMessageBox(self)
                 box.setWindowTitle(APP_NAME)
-                box.setText(f"Export finished:\n{out}")
+                box.setText(f"Export finished in {fmt_time(took)}:\n{out}\n\n"
+                            f"Encoder: {ENCODER_NAMES.get(encoder, encoder)}")
                 open_btn = box.addButton("Open folder", QMessageBox.ActionRole)
                 play_btn = box.addButton("Play video", QMessageBox.ActionRole)
                 box.addButton(QMessageBox.Close)
@@ -655,6 +659,7 @@ class MainWindow(QMainWindow):
                 elif box.clickedButton() is play_btn:
                     QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(out)))
 
+        worker.status.connect(on_status)
         worker.progress.connect(on_progress)
         worker.finished.connect(on_finished)
         prog.canceled.connect(lambda: setattr(worker, "cancel", True))
@@ -682,6 +687,5 @@ class MainWindow(QMainWindow):
         self.stop()
         if self.player is not None:
             self.player.stop()
-            self.player.setSource(QUrl())
         shutil.rmtree(self._tmpdir, ignore_errors=True)
         e.accept()

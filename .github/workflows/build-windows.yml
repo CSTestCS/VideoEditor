@@ -26,7 +26,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tests/test_core.py
 
-      - name: Build exe
+      - name: Build
         run: pyinstaller --noconfirm --clean Clipcraft.spec
 
       - name: Smoke-test the exe (headless export)
@@ -34,11 +34,19 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist\Clipcraft.exe -ArgumentList "--self-test" -Wait -PassThru
+          $p = Start-Process -FilePath dist\Clipcraft\Clipcraft.exe -ArgumentList "--self-test" -Wait -PassThru
+          Get-Content "$env:TEMP\clipcraft_selftest.log"
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\Clipcraft -DestinationPath dist\Clipcraft.zip -CompressionLevel Optimal
+          "{0:N1} MB zipped" -f ((Get-Item dist\Clipcraft.zip).Length / 1MB)
+          "{0:N1} MB unzipped" -f ((Get-ChildItem dist\Clipcraft -Recurse | Measure-Object Length -Sum).Sum / 1MB)
 
       - uses: actions/upload-artifact@v4
         with:
           name: Clipcraft-windows
-          path: dist/Clipcraft.exe
+          path: dist/Clipcraft.zip
           if-no-files-found: error

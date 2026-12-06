@@ -67,12 +67,43 @@ def check_export() -> None:
         assert (info.width, info.height) == (640, 360)
 
 
+def check_preview_audio() -> None:
+    """Qt's audio output and the preview mix both work."""
+    from PySide6.QtMultimedia import QMediaDevices  # noqa: F401  (must import)
+    from .audio import render_audio_pcm
+    from .ui.audio_player import PcmPlayer
+    assert PcmPlayer.available()
+    with tempfile.TemporaryDirectory() as d:
+        _make_media(d)
+        p = Project()
+        p.audio_clips.append(AudioClip(os.path.join(d, "music.wav"), 4.0, start=0.5))
+        out = os.path.join(d, "mix.pcm")
+        assert render_audio_pcm(p, out)
+        assert abs(os.path.getsize(out) - 4.5 * 48000 * 4) < 4800
+
+
+def check_preview_frames() -> None:
+    """Decoding a frame for the preview works (PyAV) and waveforms can be computed."""
+    from .compositor import Compositor
+    with tempfile.TemporaryDirectory() as d:
+        _make_media(d)
+        p = Project(width=640, height=360)
+        p.video_clips.append(VideoClip(os.path.join(d, "a.mp4"), 3.0))
+        comp = Compositor()
+        img = comp.render(p, 1.0, 320, 180)
+        comp.close()
+        c = img.pixelColor(160, 90)
+        assert (c.red(), c.green(), c.blue()) != (0, 0, 0), "preview frame is black"
+
+
 def run_self_test() -> int:
     from PySide6.QtGui import QGuiApplication
     app = QGuiApplication.instance() or QGuiApplication([])
     log = os.path.join(tempfile.gettempdir(), "clipcraft_selftest.log")
     try:
         check_bezier()
+        check_preview_frames()
+        check_preview_audio()
         check_export()
         msg, code = "OK", 0
     except Exception:

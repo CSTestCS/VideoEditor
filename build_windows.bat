@@ -10,7 +10,7 @@ python -m pip install --upgrade pip || goto :error
 pip install -r requirements-build.txt || goto :error
 pyinstaller --noconfirm --clean Clipcraft.spec || goto :error
 echo.
-echo Build finished: %~dp0dist\Clipcraft.exe
+echo Build finished: %~dp0dist\Clipcraft\Clipcraft.exe
 goto :eof
 :error
 echo Build failed.

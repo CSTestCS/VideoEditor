@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Dict, Optional
 
 import av
-import numpy as np
+from array import array
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtGui import QImage
 
@@ -18,32 +18,33 @@ class _Notifier(QObject):
 
 
 class _WaveJob(QRunnable):
-    def __init__(self, path: str, store: Dict[str, np.ndarray], notifier: _Notifier):
+    def __init__(self, path: str, store: Dict[str, list], notifier: _Notifier):
         super().__init__()
         self.path, self.store, self.notifier = path, store, notifier
 
     def run(self):
-        peaks = np.zeros(0, dtype=np.float32)
+        peaks: list = []
         try:
             rate = 8000
             hop = rate // PEAKS_PER_SEC
-            chunks = []
+            samples = array("h")
             with av.open(self.path) as c:
                 if c.streams.audio:
                     res = av.AudioResampler(format="s16", layout="mono", rate=rate)
+
+                    def add(frames):
+                        for f in frames:
+                            samples.frombytes(bytes(f.planes[0])[: f.samples * 2])
                     for frame in c.decode(c.streams.audio[0]):
-                        for f in res.resample(frame):
-                            chunks.append(f.to_ndarray().reshape(-1))
-                    for f in res.resample(None):
-                        chunks.append(f.to_ndarray().reshape(-1))
-            if chunks:
-                data = np.abs(np.concatenate(chunks).astype(np.float32)) / 32768.0
-                n = len(data) // hop
-                if n:
-                    peaks = data[: n * hop].reshape(n, hop).max(axis=1)
-                    m = float(peaks.max())
-                    if m > 0:
-                        peaks = peaks / m
+                        add(res.resample(frame))
+                    add(res.resample(None))
+            n = len(samples) // hop
+            for i in range(n):
+                chunk = samples[i * hop:(i + 1) * hop]
+                peaks.append(max(max(chunk), -min(chunk)) / 32768.0)
+            m = max(peaks) if peaks else 0
+            if m > 0:
+                peaks = [p / m for p in peaks]
         except Exception:
             pass
         self.store[self.path] = peaks
@@ -55,7 +56,7 @@ class ThumbnailService(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._waves: Dict[str, np.ndarray] = {}
+        self._waves: Dict[str, list] = {}
         self._pending = set()
         self._thumbs: Dict[tuple, QImage] = {}
         self._readers: Dict[str, VideoReader] = {}
@@ -68,7 +69,7 @@ class ThumbnailService(QObject):
         self._pending.discard(path)
         self.updated.emit()
 
-    def waveform(self, path: str) -> Optional[np.ndarray]:
+    def waveform(self, path: str) -> Optional[list]:
         w = self._waves.get(path)
         if w is None and path not in self._pending:
             self._pending.add(path)
