@@ -73,8 +73,8 @@ python main.py
 ## How it works
 
 - `videoeditor/model.py`: the project data model and JSON save format.
-- `videoeditor/compositor.py`: draws one frame at time *t* (video, images, text). The same code
-  renders the preview and the export, so what you see is what you get.
+- `videoeditor/compositor.py`: draws the preview frame at time *t* (video, images, text), and the
+  text/image layer for the export with the same drawing code, so the export matches the preview.
 - `videoeditor/bezier.py`: motion paths, with arc-length parameterisation for constant speed.
 - `videoeditor/exporter.py`: export. FFmpeg decodes, trims, scales and joins the clips and mixes the
   audio natively; Python only draws the text/image layer, and only where and when it is visible.

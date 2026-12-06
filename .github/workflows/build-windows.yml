@@ -41,7 +41,7 @@ jobs:
       - name: Zip
         shell: pwsh
         run: |
-          Compress-Archive -Path dist\Clipcraft -DestinationPath dist\Clipcraft.zip -CompressionLevel Optimal
+          Compress-Archive -Path dist\Clipcraft -DestinationPath dist\Clipcraft.zip -CompressionLevel Optimal -Force
           "{0:N1} MB zipped" -f ((Get-Item dist\Clipcraft.zip).Length / 1MB)
           "{0:N1} MB unzipped" -f ((Get-ChildItem dist\Clipcraft -Recurse | Measure-Object Length -Sum).Sum / 1MB)
 
