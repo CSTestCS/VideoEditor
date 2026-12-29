@@ -112,3 +112,92 @@ def run_self_test() -> int:
         f.write(msg)
     del app
     return code
+
+
+def run_ui_self_test() -> int:
+    """Drive the real main window through two exports and a cancel.
+
+    Fails if the app stops responding after an export, or if any widget is
+    touched from the export thread. Run with:  Clipcraft.exe --ui-self-test
+    """
+    import threading
+    import time
+
+    from PySide6.QtCore import QThread
+    from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
+
+    app = QApplication.instance() or QApplication([])
+    log = os.path.join(tempfile.gettempdir(), "clipcraft_ui_selftest.log")
+    lines = []
+    code = 1
+    try:
+        from .ui import dialogs, main_window
+
+        off_main = []
+
+        def on_main(where):
+            if QThread.currentThread() is not app.thread():
+                off_main.append(where)
+
+        shown = []
+        dialogs.ExportDialog.exec = lambda self: True
+
+        def box_exec(self):
+            on_main("message box")
+            shown.append(self.text().splitlines()[0])
+            return 0
+        QMessageBox.exec = box_exec
+        orig_set_value = QProgressDialog.setValue
+
+        def set_value(self, v):
+            on_main("progress")
+            return orig_set_value(self, v)
+        QProgressDialog.setValue = set_value
+
+        with tempfile.TemporaryDirectory() as d:
+            _make_media(d)
+            w = main_window.MainWindow()
+            w.settings.setValue("export_dir", d)
+            w.show()
+            a, b = os.path.join(d, "a.mp4"), os.path.join(d, "b.mp4")
+            w.import_files([a, b])
+            w.add_to_timeline(a)
+            w.add_to_timeline(b)
+            w.add_text()
+
+            def wait(limit):
+                t0 = time.time()
+                while (w._export is not None or w._export_threads) and time.time() - t0 < limit:
+                    app.processEvents()
+                    time.sleep(0.01)
+                return w._export is None and not w._export_threads
+
+            for run in (1, 2):
+                w.export_video()
+                assert wait(120), f"export {run} did not finish"
+                lines.append(f"export {run} finished")
+            # still responsive: edit, undo, redraw
+            w.add_text()
+            w.state.undo()
+            w.preview.render_now()
+            app.processEvents()
+            w.export_video()
+            t0 = time.time()
+            while time.time() - t0 < 0.3:
+                app.processEvents()
+                time.sleep(0.01)
+            w._cancel_export()
+            assert wait(60), "cancel did not stop the export"
+            lines.append("cancel ok")
+            assert len(shown) == 2, shown
+            assert not off_main, f"GUI used off the main thread: {sorted(set(off_main))}"
+            w.state.dirty = False
+            w.close()
+            app.processEvents()
+        lines.append("OK")
+        code = 0
+    except Exception:
+        lines.append(traceback.format_exc())
+    with open(log, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return code

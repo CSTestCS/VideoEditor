@@ -38,6 +38,16 @@ jobs:
           Get-Content "$env:TEMP\clipcraft_selftest.log"
           if ($p.ExitCode -ne 0) { throw "self-test failed with exit code $($p.ExitCode)" }
 
+      - name: Smoke-test the app window (export twice, cancel, still responsive)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Clipcraft\Clipcraft.exe -ArgumentList "--ui-self-test" -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); throw "UI self-test hung" }
+          Get-Content "$env:TEMP\clipcraft_ui_selftest.log"
+          if ($p.ExitCode -ne 0) { throw "UI self-test failed with exit code $($p.ExitCode)" }
+
       - name: Zip
         shell: pwsh
         run: |

@@ -28,6 +28,9 @@ def _dark_palette(app):
 
 
 def main() -> int:
+    if "--ui-self-test" in sys.argv:
+        from .selftest import run_ui_self_test
+        return run_ui_self_test()
     if "--self-test" in sys.argv:
         from .selftest import run_self_test
         return run_self_test()
