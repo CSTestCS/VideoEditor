@@ -65,6 +65,15 @@ class ThumbnailService(QObject):
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)
 
+    def close(self):
+        """Stop background work and close every open video file."""
+        self._pool.clear()
+        self._pool.waitForDone(5000)
+        for r in self._readers.values():
+            r.close()
+        self._readers.clear()
+        self._thumbs.clear()
+
     def _on_ready(self, path):
         self._pending.discard(path)
         self.updated.emit()

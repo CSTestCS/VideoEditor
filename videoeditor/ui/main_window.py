@@ -721,5 +721,8 @@ class MainWindow(QMainWindow):
         self.stop()
         if self.player is not None:
             self.player.stop()
+        # Release every open media file so Windows lets the user move or delete them.
+        self.preview.comp.close()
+        self.thumbs.close()
         shutil.rmtree(self._tmpdir, ignore_errors=True)
         e.accept()
