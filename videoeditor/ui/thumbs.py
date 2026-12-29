@@ -5,7 +5,7 @@ from typing import Dict, Optional
 
 import av
 from array import array
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QImage
 
 from ..media import VideoReader
@@ -61,7 +61,7 @@ class ThumbnailService(QObject):
         self._thumbs: Dict[tuple, QImage] = {}
         self._readers: Dict[str, VideoReader] = {}
         self._notifier = _Notifier()
-        self._notifier.ready.connect(self._on_ready)
+        self._notifier.ready.connect(self._on_ready, Qt.QueuedConnection)
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)
 

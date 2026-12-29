@@ -68,9 +68,16 @@ def _popen_kwargs(cpu_mode: str) -> dict:
         if cpu_mode != "max":
             flags |= 0x00004000  # BELOW_NORMAL_PRIORITY_CLASS
         return {"creationflags": flags}
-    if cpu_mode != "max":
-        return {"preexec_fn": lambda: os.nice(10)}
     return {}
+
+
+def _lower_priority(proc: subprocess.Popen, cpu_mode: str) -> None:
+    """Non-Windows: lower the priority after start (preexec_fn can deadlock with threads)."""
+    if sys.platform != "win32" and cpu_mode != "max":
+        try:
+            os.setpriority(os.PRIO_PROCESS, proc.pid, 10)
+        except (AttributeError, OSError):
+            pass
 
 
 def _f(x: float) -> str:
@@ -134,6 +141,7 @@ def _render_overlay_segments(project, segs, w, h, fps, tmpdir, job, cpu_mode, p0
             log = tempfile.TemporaryFile()
             job.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                         stderr=log, **_popen_kwargs(cpu_mode))
+            _lower_priority(job.proc, cpu_mode)
             last_key, last_bytes = None, None
             try:
                 for k in range(n):
@@ -244,6 +252,7 @@ def _run_main(cmd, total, job, p0, cpu_mode) -> Tuple[int, str]:
     log = tempfile.TemporaryFile()
     job.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=log, **_popen_kwargs(cpu_mode))
+    _lower_priority(job.proc, cpu_mode)
     lines: "queue.Queue[Optional[bytes]]" = queue.Queue()
 
     def reader():

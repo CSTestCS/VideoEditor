@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 
-from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QSettings, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QProgressDialog, QPushButton, QSplitter, QStyle, QToolBar,
@@ -108,6 +108,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(main)
         self.setAcceptDrops(True)
 
+        self._export = None
+        self._export_threads = {}  # QThread -> worker, kept alive until the thread stops
         self._build_actions()
         self.state.timeChanged.connect(self._update_time_label)
         self.state.projectChanged.connect(self._on_project_changed)
@@ -125,7 +127,7 @@ class MainWindow(QMainWindow):
         self._audio_file = None
         self._audio_busy = False
         self._audio_done = _AudioDone()
-        self._audio_done.done.connect(self._on_audio_ready)
+        self._audio_done.done.connect(self._on_audio_ready, Qt.QueuedConnection)
         self.player = PcmPlayer(self) if PcmPlayer.available() else None
 
         self._update_title()
@@ -623,48 +625,79 @@ class MainWindow(QMainWindow):
         prog.setMinimumWidth(420)
         prog.setValue(0)
         worker = ExportWorker(p.clone(), out, opts)
-        started = time.perf_counter()
-        phase = {"text": "Preparing export\u2026"}
-
-        def on_status(text):
-            phase["text"] = text
-            prog.setLabelText(text)
-
-        def on_progress(f):
-            prog.setValue(int(f * 1000))
-            el = time.perf_counter() - started
-            if f > 0.03 and el > 2:
-                remain = el / f - el
-                prog.setLabelText(f"{phase['text']} {f * 100:.0f}%  (about {fmt_time(remain)} left)")
-
-        def on_finished(err, encoder):
-            prog.close()
-            self._export = None
-            if err == "cancelled":
-                self.statusBar().showMessage("Export cancelled.", 4000)
-            elif err:
-                QMessageBox.critical(self, APP_NAME, f"Export failed:\n{err}")
-            else:
-                took = time.perf_counter() - started
-                box = QMessageBox(self)
-                box.setWindowTitle(APP_NAME)
-                box.setText(f"Export finished in {fmt_time(took)}:\n{out}\n\n"
-                            f"Encoder: {ENCODER_NAMES.get(encoder, encoder)}")
-                open_btn = box.addButton("Open folder", QMessageBox.ActionRole)
-                play_btn = box.addButton("Play video", QMessageBox.ActionRole)
-                box.addButton(QMessageBox.Close)
-                box.exec()
-                if box.clickedButton() is open_btn:
-                    QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(os.path.abspath(out))))
-                elif box.clickedButton() is play_btn:
-                    QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(out)))
-
-        worker.status.connect(on_status)
-        worker.progress.connect(on_progress)
-        worker.finished.connect(on_finished)
-        prog.canceled.connect(lambda: setattr(worker, "cancel", True))
+        self._export = {"worker": worker, "thread": None, "prog": prog, "out": out,
+                        "started": time.perf_counter(), "phase": "Preparing export\u2026"}
+        # The worker emits from its own thread. These slots are methods of this
+        # window and connected as queued, so they always run on the GUI thread:
+        # touching widgets from the export thread freezes the app on Windows.
+        worker.status.connect(self._on_export_status, Qt.QueuedConnection)
+        worker.progress.connect(self._on_export_progress, Qt.QueuedConnection)
+        worker.finished.connect(self._on_export_finished, Qt.QueuedConnection)
+        prog.canceled.connect(self._cancel_export)
         thread = start_export_thread(worker)
-        self._export = (worker, thread)
+        thread.finished.connect(self._on_export_thread_done, Qt.QueuedConnection)
+        self._export["thread"] = thread
+        self._export_threads[thread] = worker
+
+    @Slot()
+    def _cancel_export(self):
+        if self._export:
+            self._export["worker"].cancel = True
+            self._export["prog"].setLabelText("Cancelling\u2026")
+
+    @Slot(str)
+    def _on_export_status(self, text):
+        if self._export:
+            self._export["phase"] = text
+            self._export["prog"].setLabelText(text)
+
+    @Slot(float)
+    def _on_export_progress(self, f):
+        e = self._export
+        if not e:
+            return
+        e["prog"].setValue(int(f * 1000))
+        el = time.perf_counter() - e["started"]
+        if f > 0.03 and el > 2:
+            remain = el / f - el
+            e["prog"].setLabelText(f"{e['phase']} {f * 100:.0f}%  (about {fmt_time(remain)} left)")
+
+    @Slot(str, str)
+    def _on_export_finished(self, err, encoder):
+        e, self._export = self._export, None
+        if not e:
+            return
+        e["prog"].close()
+        e["prog"].setParent(None)  # Python now owns it and frees it with `e`
+        out = e["out"]
+        if err == "cancelled":
+            self.statusBar().showMessage("Export cancelled.", 4000)
+        elif err:
+            QMessageBox.critical(self, APP_NAME, f"Export failed:\n{err}")
+        else:
+            took = time.perf_counter() - e["started"]
+            self.statusBar().showMessage(f"Exported {out}", 8000)
+            box = QMessageBox(self)
+            box.setWindowTitle(APP_NAME)
+            box.setText(f"Export finished in {fmt_time(took)}:\n{out}\n\n"
+                        f"Encoder: {ENCODER_NAMES.get(encoder, encoder)}")
+            open_btn = box.addButton("Open folder", QMessageBox.ActionRole)
+            play_btn = box.addButton("Play video", QMessageBox.ActionRole)
+            box.addButton(QMessageBox.Close)
+            box.exec()
+            if box.clickedButton() is open_btn:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(os.path.abspath(out))))
+            elif box.clickedButton() is play_btn:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.abspath(out)))
+
+    @Slot()
+    def _on_export_thread_done(self):
+        # Keep each QThread (and its worker) referenced until the thread has
+        # really stopped; then dropping the reference lets Python free both.
+        # (No deleteLater: these objects are owned by Python, and deleting them
+        # from both sides would free them twice.)
+        for th in [t for t in self._export_threads if t.isFinished()]:
+            del self._export_threads[th]
 
     # ---- misc ------------------------------------------------------------
     def about(self):
@@ -674,13 +707,14 @@ class MainWindow(QMainWindow):
                           "<p>Video encoding by FFmpeg (LGPL/GPL). UI by Qt (LGPL).</p>")
 
     def closeEvent(self, e):
-        if getattr(self, "_export", None):
+        if self._export:
             if QMessageBox.question(self, APP_NAME, "An export is running. Cancel it and quit?") != QMessageBox.Yes:
                 e.ignore()
                 return
-            worker, thread = self._export
-            worker.cancel = True
-            thread.wait(10000)
+            self._export["worker"].cancel = True
+        for th in list(self._export_threads):
+            th.quit()
+            th.wait(15000)
         if not self._confirm_discard():
             e.ignore()
             return
